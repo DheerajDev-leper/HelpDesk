@@ -1,0 +1,12 @@
+<div class="queue">
+{% for t in tickets %}
+  <a class="stub p{{ t.priority }}" href="{% url 'ticket_detail' t.pk %}">
+    <span class="num">#{{ t.pk }}</span>
+    <span class="subject"><strong>{{ t.title }}</strong>
+      <small>{{ t.get_priority_display }} priority, assigned to {{ t.assigned_to|default:"nobody" }}</small></span>
+    <span class="state {{ t.status }}">{{ t.get_status_display }}</span>
+  </a>
+{% empty %}
+  <p class="p-4 mb-0">No tickets here. <a href="{% url 'ticket_create' %}">Create a ticket</a></p>
+{% endfor %}
+</div>

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading"><h1>Tickets</h1><p>Search and filter the ticket queue.</p></div>
+<form class="row g-2 mb-3 form-filter">
+  <div class="col-12 col-md"><input class="form-control" name="q" value="{{ q }}" placeholder="Search tickets" aria-label="Search"></div>
+  <div class="col-6 col-md-2"><select class="form-select" name="status" aria-label="Status"><option value="">Any status</option>
+    {% for v, l in statuses %}<option value="{{ v }}" {% if v == status %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div class="col-6 col-md-2"><select class="form-select" name="priority" aria-label="Priority"><option value="">Any priority</option>
+    {% for v, l in priorities %}<option value="{{ v }}" {% if v|stringformat:"s" == priority %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  {% if user.is_staff %}<div class="col-auto align-self-center"><label><input type="checkbox" name="mine" value="1" {% if request.GET.mine %}checked{% endif %}> Assigned to me</label></div>{% endif %}
+  <div class="col-auto"><button class="btn btn-primary">Filter</button></div>
+</form>
+{% include "tickets/_rows.html" %}
+<div class="d-flex gap-3 mt-3">
+  {% if tickets.has_previous %}<a href="?{{ params }}&page={{ tickets.previous_page_number }}">Previous</a>{% endif %}
+  <span>Page {{ tickets.number }} of {{ tickets.paginator.num_pages }}</span>
+  {% if tickets.has_next %}<a href="?{{ params }}&page={{ tickets.next_page_number }}">Next</a>{% endif %}
+</div>
+{% endblock %}

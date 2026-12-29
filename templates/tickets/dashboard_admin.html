@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <h1>Control panel</h1>
+  <p>{{ total }} tickets in total · {{ high }} high priority still active · {{ mine }} assigned to you</p>
+</div>
+<div class="stats mb-4">
+  {% for value, label, count in stats %}<a class="{{ value }}" href="{% url 'ticket_list' %}?status={{ value }}"><b>{{ count }}</b>{{ label }}</a>{% endfor %}
+</div>
+<div class="row g-4">
+  <div class="col-lg-8">
+    <h2>Waiting for assignment ({{ unassigned_count }})</h2>
+    {% if tickets %}{% include "tickets/_rows.html" %}{% else %}<p>Every active ticket has an owner.</p>{% endif %}
+  </div>
+  <div class="col-lg-4">
+    <h2>Team workload</h2>
+    <ul class="list-group">
+      {% for m in team %}<li class="list-group-item d-flex justify-content-between align-items-center"><span>{{ m.username }}</span><span class="team-load">{{ m.load }} active</span></li>{% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}

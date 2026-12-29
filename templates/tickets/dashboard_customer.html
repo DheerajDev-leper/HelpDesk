@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading mb-3">
+  <h1>How can we help, {{ user.username }}?</h1>
+  <p>Tell us what's wrong and keep an eye on replies here.</p>
+</div>
+<div class="panel mb-4 d-flex justify-content-between align-items-center gap-3">
+  <div><strong>Need to report something?</strong><div class="text-secondary small">A short, clear description helps us get started.</div></div>
+  <a class="btn btn-primary" href="{% url 'ticket_create' %}">Raise a ticket</a>
+</div>
+<div class="stats mb-4">
+  {% for value, label, count in stats %}<a class="{{ value }}" href="{% url 'ticket_list' %}?status={{ value }}"><b>{{ count }}</b>{{ label }}</a>{% endfor %}
+</div>
+<h2>Your recent tickets</h2>
+{% include "tickets/_rows.html" %}
+{% endblock %}

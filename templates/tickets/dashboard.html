@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{% if user.is_staff %}Support queue{% else %}Your tickets{% endif %}</h1>
+<p>{{ total }} total, {{ extra.high }} high priority still active{% if user.is_staff %}, {{ extra.unassigned }} unassigned, {{ extra.mine }} assigned to you{% endif %}.</p>
+<div class="stats mb-4">
+  {% for value, label, count in stats %}
+  <a class="{{ value }}" href="{% url 'ticket_list' %}?status={{ value }}"><b>{{ count }}</b>{{ label }}</a>
+  {% endfor %}
+</div>
+<h2>Recently updated</h2>
+{% include "tickets/_rows.html" %}
+{% endblock %}
