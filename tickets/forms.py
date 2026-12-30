@@ -24,3 +24,12 @@ class CommentForm(forms.ModelForm):
         fields = ("body",)
         labels = {"body": "Add a reply"}
         widgets = {"body": forms.Textarea(attrs={"rows": 3})}
+
+
+class StaffCommentForm(CommentForm):
+    class Meta(CommentForm.Meta):
+        fields = ("body", "is_internal")
+        labels = {
+            "body": "Add reply or internal note",
+            "is_internal": "Private staff-only note",
+        }

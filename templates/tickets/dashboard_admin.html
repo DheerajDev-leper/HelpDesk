@@ -7,6 +7,53 @@
 <div class="stats mb-4">
   {% for value, label, count in stats %}<a class="{{ value }}" href="{% url 'ticket_list' %}?status={{ value }}"><b>{{ count }}</b>{{ label }}</a>{% endfor %}
 </div>
+<div class="analytics-summary mb-4">
+  <div class="panel metric-card">
+    <span>Average resolution time</span>
+    <strong>{{ average_resolution }}</strong>
+    <small>{{ resolved_count }} resolved or closed ticket{{ resolved_count|pluralize }}</small>
+  </div>
+  <div class="panel priority-chart">
+    <div class="chart-heading"><h2>Tickets by priority</h2></div>
+    {% for value, label, count in priority_stats %}
+      <div class="bar-row">
+        <span>{{ label }}</span>
+        <div class="bar-track"><div class="bar-fill priority-{{ value }}" style="width:{% widthratio count priority_max 100 %}%"></div></div>
+        <b>{{ count }}</b>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="panel">
+      <div class="chart-heading"><h2>Daily ticket volume</h2><span>Last 14 days</span></div>
+      <div class="trend-chart" aria-label="Daily ticket volume chart">
+        {% for item in daily_trends %}
+          <div class="trend-column" title="{{ item.label }}: {{ item.count }}">
+            <div class="trend-value">{{ item.count }}</div>
+            <div class="trend-bar" style="height:{{ item.width }}%"></div>
+            <span>{{ item.label }}</span>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="panel">
+      <div class="chart-heading"><h2>Weekly volume</h2><span>Last 8 weeks</span></div>
+      <div class="weekly-chart">
+        {% for item in weekly_trends %}
+          <div class="weekly-row">
+            <span>{{ item.label }}</span>
+            <div class="bar-track"><div class="bar-fill weekly" style="width:{{ item.width }}%"></div></div>
+            <b>{{ item.count }}</b>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
 <div class="row g-4">
   <div class="col-lg-8">
     <h2>Waiting for assignment ({{ unassigned_count }})</h2>
@@ -14,9 +61,14 @@
   </div>
   <div class="col-lg-4">
     <h2>Team workload</h2>
-    <ul class="list-group">
-      {% for m in team %}<li class="list-group-item d-flex justify-content-between align-items-center"><span>{{ m.username }}</span><span class="team-load">{{ m.load }} active</span></li>{% endfor %}
-    </ul>
+    <div class="team-performance">
+      {% for m in team %}
+        <div class="team-member">
+          <div><strong>{{ m.username }}</strong><small>Avg. resolution {{ m.average }}</small></div>
+          <div class="team-metrics"><span><b>{{ m.active }}</b> active</span><span><b>{{ m.resolved }}</b> resolved</span></div>
+        </div>
+      {% endfor %}
+    </div>
   </div>
 </div>
 {% endblock %}

@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class TicketQuerySet(models.QuerySet):
@@ -28,6 +29,7 @@ class Ticket(models.Model):
                                     related_name="assigned_tickets", limit_choices_to={"is_staff": True})
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
 
     objects = TicketQuerySet.as_manager()
 
@@ -37,11 +39,26 @@ class Ticket(models.Model):
     def __str__(self):
         return f"#{self.pk} {self.title}"
 
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous_status = Ticket.objects.filter(pk=self.pk).values_list("status", flat=True).first()
+        else:
+            previous_status = None
+
+        if self.status in (self.Status.RESOLVED, self.Status.CLOSED):
+            if previous_status in (self.Status.OPEN, self.Status.IN_PROGRESS, None) or self.resolved_at is None:
+                if self.resolved_at is None:
+                    self.resolved_at = timezone.now()
+        else:
+            self.resolved_at = None
+        super().save(*args, **kwargs)
+
 class Comment(models.Model):
     ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="comments")
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     body = models.TextField()
     is_update = models.BooleanField(default=False)  # automatic history entry
+    is_internal = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

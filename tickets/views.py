@@ -4,12 +4,28 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
+from django.utils import timezone
+from datetime import timedelta
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
-from .forms import CommentForm, ManageForm, TicketForm
+from .forms import CommentForm, ManageForm, StaffCommentForm, TicketForm
 from .models import Ticket
 
 S = Ticket.Status
+
+
+def format_resolution(seconds):
+    if not seconds:
+        return "N/A"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return "<1h" if minutes == 0 else f"{minutes}m"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h"
+    days = hours // 24
+    remaining_hours = hours % 24
+    return f"{days}d {remaining_hours}h" if remaining_hours else f"{days}d"
 
 
 def get_ticket(user, pk):
@@ -34,14 +50,81 @@ def dashboard(request):
 
     active = Q(status__in=[S.OPEN, S.IN_PROGRESS])
     unassigned = qs.filter(active, assigned_to=None).order_by("-priority", "created_at")
+    priority_counts = dict(qs.order_by().values_list("priority").annotate(Count("id")))
+    priority_stats = [
+        (Ticket.Priority.LOW, "Low", priority_counts.get(Ticket.Priority.LOW, 0)),
+        (Ticket.Priority.MEDIUM, "Medium", priority_counts.get(Ticket.Priority.MEDIUM, 0)),
+        (Ticket.Priority.HIGH, "High", priority_counts.get(Ticket.Priority.HIGH, 0)),
+    ]
+    priority_max = max((count for _, _, count in priority_stats), default=0)
+
+    resolved_tickets = qs.filter(resolved_at__isnull=False)
+    resolution_seconds = [
+        (resolved_at - created_at).total_seconds()
+        for created_at, resolved_at in resolved_tickets.values_list("created_at", "resolved_at")
+        if resolved_at >= created_at
+    ]
+    average_resolution = (
+        sum(resolution_seconds) / len(resolution_seconds) if resolution_seconds else 0
+    )
+
+    today = timezone.localdate()
+    daily = []
+    for offset in range(13, -1, -1):
+        day = today - timedelta(days=offset)
+        count = sum(
+            1 for created_at in qs.values_list("created_at", flat=True)
+            if timezone.localtime(created_at).date() == day
+        )
+        daily.append({"label": day.strftime("%d %b"), "count": count})
+    daily_max = max((item["count"] for item in daily), default=0)
+    for item in daily:
+        item["width"] = round(item["count"] * 100 / daily_max) if daily_max else 0
+
+    weekly = []
+    for offset in range(7, -1, -1):
+        week_start = today - timedelta(days=today.weekday()) - timedelta(weeks=offset)
+        week_end = week_start + timedelta(days=6)
+        count = sum(
+            1 for created_at in qs.values_list("created_at", flat=True)
+            if week_start <= timezone.localtime(created_at).date() <= week_end
+        )
+        weekly.append({
+            "label": week_start.strftime("%d %b"),
+            "count": count,
+        })
+    weekly_max = max((item["count"] for item in weekly), default=0)
+    for item in weekly:
+        item["width"] = round(item["count"] * 100 / weekly_max) if weekly_max else 0
+
+    team = []
+    for member in get_user_model().objects.filter(is_staff=True, is_active=True).order_by("username"):
+        member_tickets = qs.filter(assigned_to=member)
+        resolved = member_tickets.filter(resolved_at__isnull=False)
+        durations = [
+            (resolved_at - created_at).total_seconds()
+            for created_at, resolved_at in resolved.values_list("created_at", "resolved_at")
+            if resolved_at >= created_at
+        ]
+        team.append({
+            "username": member.username,
+            "active": member_tickets.filter(status__in=[S.OPEN, S.IN_PROGRESS]).count(),
+            "resolved": resolved.count(),
+            "average": format_resolution(sum(durations) / len(durations) if durations else 0),
+        })
+
     context.update(
         unassigned_count=unassigned.count(),
         tickets=unassigned[:8],
         mine=qs.filter(active, assigned_to=request.user).count(),
         high=qs.filter(active, priority=Ticket.Priority.HIGH).count(),
-        team=get_user_model().objects.filter(is_staff=True, is_active=True).annotate(
-            load=Count("assigned_tickets", filter=Q(assigned_tickets__status__in=[S.OPEN, S.IN_PROGRESS]))
-        ).order_by("-load", "username"),
+        priority_stats=priority_stats,
+        priority_max=priority_max,
+        average_resolution=format_resolution(average_resolution),
+        resolved_count=resolved_tickets.count(),
+        daily_trends=daily,
+        weekly_trends=weekly,
+        team=team,
     )
     return render(request, "tickets/dashboard_admin.html", context)
 
@@ -87,7 +170,8 @@ def ticket_edit(request, pk=None):
 @login_required
 def ticket_detail(request, pk):
     ticket = get_ticket(request.user, pk)
-    form = CommentForm(request.POST or None)
+    form_class = StaffCommentForm if request.user.is_staff else CommentForm
+    form = form_class(request.POST or None)
     if request.method == "POST":
         if ticket.status == S.CLOSED:
             raise PermissionDenied
@@ -96,9 +180,12 @@ def ticket_detail(request, pk):
             form.save()
             ticket.save(update_fields=["updated_at"])
             return redirect("ticket_detail", pk)
+    comments = ticket.comments.select_related("author")
+    if not request.user.is_staff:
+        comments = comments.filter(is_internal=False)
     return render(request, "tickets/detail.html", {
         "ticket": ticket, "form": form,
-        "comments": ticket.comments.select_related("author"),
+        "comments": comments,
         "manage": ManageForm(instance=ticket) if request.user.is_staff else None,
     })
 
@@ -108,12 +195,20 @@ def ticket_manage(request, pk):
     if not request.user.is_staff:
         raise PermissionDenied
     ticket = get_ticket(request.user, pk)
+    old_status = ticket.status
+    old_priority = ticket.priority
+    old_assigned_to = ticket.assigned_to
     form = ManageForm(request.POST, instance=ticket)
     if form.is_valid():
         form.save()
-        for name in form.changed_data:
-            value = getattr(ticket, f"get_{name}_display", lambda: ticket.assigned_to or "nobody")()
-            log(ticket, request.user, f"Set {name.replace('_', ' ')} to {value}")
+        if ticket.status != old_status:
+            log(ticket, request.user, f"Status changed from {dict(S.choices).get(old_status)} to {ticket.get_status_display()}")
+        if ticket.priority != old_priority:
+            log(ticket, request.user, f"Priority changed from {Ticket.Priority(old_priority).label} to {ticket.get_priority_display()}")
+        if ticket.assigned_to_id != getattr(old_assigned_to, "pk", None):
+            old_name = old_assigned_to.get_username() if old_assigned_to else "nobody"
+            new_name = ticket.assigned_to.get_username() if ticket.assigned_to else "nobody"
+            log(ticket, request.user, f"Assignment changed from {old_name} to {new_name}")
         messages.success(request, "Ticket updated.")
     else:
         messages.error(request, "Ticket not updated. Check the values and try again.")
@@ -124,7 +219,9 @@ def ticket_manage(request, pk):
 def ticket_toggle(request, pk):
     """Close a ticket, or reopen a resolved/closed one."""
     ticket = get_ticket(request.user, pk)
+    old_status = ticket.status
+    old_status_label = ticket.get_status_display()
     ticket.status = S.OPEN if ticket.status in (S.RESOLVED, S.CLOSED) else S.CLOSED
     ticket.save()
-    log(ticket, request.user, f"Set status to {ticket.get_status_display()}")
+    log(ticket, request.user, f"Status changed from {old_status_label} to {ticket.get_status_display()}")
     return redirect("ticket_detail", pk)

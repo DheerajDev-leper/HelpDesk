@@ -10,7 +10,8 @@
     <div class="panel mb-3">{{ ticket.description|linebreaks }}</div>
     {% for c in comments %}
       {% if c.is_update %}<p class="history">{{ c.author }}: {{ c.body }} ({{ c.created_at|date:"j M, H:i" }})</p>
-      {% else %}<div class="panel mb-3"><strong>{{ c.author }}</strong> <small>{{ c.created_at|date:"j M, H:i" }}</small>{{ c.body|linebreaks }}</div>{% endif %}
+      {% elif c.is_internal %}<div class="panel internal-note mb-3"><div class="comment-head"><strong>{{ c.author }}</strong><span class="internal-badge">Internal note</span><small>{{ c.created_at|date:"j M, H:i" }}</small></div>{{ c.body|linebreaks }}</div>
+      {% else %}<div class="panel mb-3"><div class="comment-head"><strong>{{ c.author }}</strong><small>{{ c.created_at|date:"j M, H:i" }}</small></div>{{ c.body|linebreaks }}</div>{% endif %}
     {% endfor %}
     {% if ticket.status != "closed" %}
       <form method="post">{% csrf_token %}{% include "_fields.html" %}<button class="btn btn-primary">Post reply</button></form>
