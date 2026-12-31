@@ -18,6 +18,16 @@ class AccessTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(reverse("ticket_detail", args=[self.ticket.pk])).status_code, 404)
 
+    def test_ticket_link_requires_login(self):
+        ticket_url = reverse("ticket_detail", args=[self.ticket.pk])
+        response = self.client.get(ticket_url)
+
+        self.assertRedirects(
+            response,
+            f"{reverse('login')}?next={ticket_url}",
+            fetch_redirect_response=False,
+        )
+
     def test_requester_cannot_manage(self):
         self.client.force_login(self.owner)
         self.assertEqual(self.client.post(reverse("ticket_manage", args=[self.ticket.pk])).status_code, 403)
@@ -127,6 +137,10 @@ class EmailNotificationTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["agent@example.com"])
         self.assertIn(f"#{self.ticket.pk}", mail.outbox[0].subject)
+        ticket_url = reverse("ticket_detail", args=[self.ticket.pk])
+        self.assertIn(ticket_url, mail.outbox[0].body)
+        self.client.logout()
+        self.assertEqual(self.client.get(ticket_url).status_code, 302)
 
     def test_public_staff_reply_emails_customer_but_internal_note_does_not(self):
         self.client.force_login(self.staff)
