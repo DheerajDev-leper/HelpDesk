@@ -1,4 +1,6 @@
 from django.contrib.auth.models import User
+from django.core import mail
+from django.test import override_settings
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -103,3 +105,46 @@ class ActivityHistoryTests(TestCase):
         self.assertTrue(history.filter(body__contains="Status changed").exists())
         self.assertTrue(history.filter(body__contains="Assignment changed").exists())
         self.assertTrue(history.filter(author=self.staff).exists())
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class EmailNotificationTests(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user("staff", is_staff=True)
+        self.agent = User.objects.create_user("agent", email="agent@example.com", is_staff=True)
+        self.owner = User.objects.create_user("owner", email="owner@example.com")
+        self.ticket = Ticket.objects.create(title="VPN", description="Down", created_by=self.owner)
+
+    def test_assignment_emails_agent(self):
+        self.client.force_login(self.staff)
+        response = self.client.post(reverse("ticket_manage", args=[self.ticket.pk]), {
+            "status": Ticket.Status.OPEN,
+            "priority": Ticket.Priority.MEDIUM,
+            "assigned_to": self.agent.pk,
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["agent@example.com"])
+        self.assertIn(f"#{self.ticket.pk}", mail.outbox[0].subject)
+
+    def test_public_staff_reply_emails_customer_but_internal_note_does_not(self):
+        self.client.force_login(self.staff)
+        response = self.client.post(reverse("ticket_detail", args=[self.ticket.pk]), {
+            "body": "We are looking into this.",
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["owner@example.com"])
+
+        self.client.post(reverse("ticket_detail", args=[self.ticket.pk]), {
+            "body": "Investigate the network privately.",
+            "is_internal": "on",
+        })
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_notification_centre_is_removed(self):
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get("/notifications/").status_code, 404)
+        self.assertNotContains(self.client.get(reverse("dashboard")), "Notifications")

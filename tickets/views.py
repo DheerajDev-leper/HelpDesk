@@ -10,6 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from .forms import CommentForm, ManageForm, StaffCommentForm, TicketForm
 from .models import Ticket
+from .notifications import send_notification_email
 
 S = Ticket.Status
 
@@ -177,8 +178,16 @@ def ticket_detail(request, pk):
             raise PermissionDenied
         if form.is_valid():
             form.instance.ticket, form.instance.author = ticket, request.user
-            form.save()
+            comment = form.save()
             ticket.save(update_fields=["updated_at"])
+            if request.user.is_staff and not comment.is_internal and not ticket.created_by.is_staff:
+                send_notification_email(
+                    request,
+                    ticket.created_by,
+                    ticket,
+                    f"New reply on ticket #{ticket.pk}",
+                    f"{request.user.get_username()} replied to your ticket:\n\n{comment.body}",
+                )
             return redirect("ticket_detail", pk)
     comments = ticket.comments.select_related("author")
     if not request.user.is_staff:
@@ -209,6 +218,14 @@ def ticket_manage(request, pk):
             old_name = old_assigned_to.get_username() if old_assigned_to else "nobody"
             new_name = ticket.assigned_to.get_username() if ticket.assigned_to else "nobody"
             log(ticket, request.user, f"Assignment changed from {old_name} to {new_name}")
+            if ticket.assigned_to:
+                send_notification_email(
+                    request,
+                    ticket.assigned_to,
+                    ticket,
+                    f"Ticket assigned to you: #{ticket.pk}",
+                    f"Ticket #{ticket.pk}, {ticket.title}, was assigned to you.",
+                )
         messages.success(request, "Ticket updated.")
     else:
         messages.error(request, "Ticket not updated. Check the values and try again.")

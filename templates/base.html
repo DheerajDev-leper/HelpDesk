@@ -27,7 +27,7 @@
   {% endif %}
 </div></nav>
 <main class="container py-4">
-  {% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% else %}success{% endif %}">{{ m }}</div>{% endfor %}
+  {% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% elif m.tags == 'warning' %}warning{% else %}success{% endif %}">{{ m }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </main>
 </body>
