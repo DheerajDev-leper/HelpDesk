@@ -30,8 +30,12 @@
   <aside class="col-lg-4">
     <div class="panel">
       <p>Assigned to {{ ticket.assigned_to|default:"nobody" }}</p>
+      <p>Department: {{ ticket.department|default:"Not set" }}</p>
       {% if manage %}
         <form method="post" action="{% url 'ticket_manage' ticket.pk %}">{% csrf_token %}{% include "_fields.html" with form=manage %}<button class="btn btn-primary w-100 mb-2">Update ticket</button></form>
+        <form method="post" action="{% url 'ticket_auto_assign' ticket.pk %}">{% csrf_token %}
+          <button class="btn btn-outline-secondary w-100 mb-2">Auto-assign by workload</button>
+        </form>
       {% endif %}
       {% if user.is_staff or ticket.status == "open" %}<a class="btn btn-outline-secondary w-100 mb-2" href="{% url 'ticket_edit' ticket.pk %}">Edit details</a>{% endif %}
       <form method="post" action="{% url 'ticket_toggle' ticket.pk %}">{% csrf_token %}

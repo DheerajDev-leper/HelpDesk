@@ -1,6 +1,6 @@
 from django import forms
 from django.contrib.auth import get_user_model
-from .models import Comment, Ticket
+from .models import Comment, Department, Ticket
 
 MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
 MAX_ATTACHMENTS = 5
@@ -55,7 +55,7 @@ class TicketForm(forms.ModelForm):
 
     class Meta:
         model = Ticket
-        fields = ("title", "description", "priority", "files")
+        fields = ("title", "description", "priority", "department", "files")
 
     def clean_files(self):
         files = self.files.getlist("files") if hasattr(self, "files") else []
@@ -64,13 +64,30 @@ class TicketForm(forms.ModelForm):
 
 
 class ManageForm(forms.ModelForm):
+    reassignment_reason = forms.CharField(
+        required=False,
+        max_length=500,
+        widget=forms.Textarea(attrs={"rows": 2}),
+        help_text="Required when changing the assigned agent.",
+    )
+
     class Meta:
         model = Ticket
-        fields = ("status", "priority", "assigned_to")
+        fields = ("status", "priority", "department", "assigned_to", "reassignment_reason")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["assigned_to"].queryset = get_user_model().objects.filter(is_staff=True, is_active=True)
+        self.fields["department"].queryset = Department.objects.all()
+
+    def clean(self):
+        cleaned = super().clean()
+        old_agent = self.instance.assigned_to
+        new_agent = cleaned.get("assigned_to")
+        reason = cleaned.get("reassignment_reason", "").strip()
+        if old_agent and new_agent and old_agent.pk != getattr(new_agent, "pk", None) and not reason:
+            self.add_error("reassignment_reason", "A reason is required when reassigning a ticket.")
+        return cleaned
 
 class CommentForm(forms.ModelForm):
     files = MultipleFileField(

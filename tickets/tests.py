@@ -6,7 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta
-from .models import Attachment, Comment, Ticket
+from .models import Attachment, Comment, Department, Ticket
 
 
 class AccessTests(TestCase):
@@ -189,6 +189,74 @@ class AttachmentTests(TestCase):
             self.client.get(reverse("attachment_download", args=[attachment.pk])).status_code,
             403,
         )
+
+
+class SmartAssignmentTests(TestCase):
+    def setUp(self):
+        self.staff_a = User.objects.create_user("agent-a", is_staff=True)
+        self.staff_b = User.objects.create_user("agent-b", is_staff=True)
+        self.owner = User.objects.create_user("owner")
+        self.department = Department.objects.create(name="Network")
+        self.department.staff_members.add(self.staff_a, self.staff_b)
+
+    def test_department_auto_assignment_uses_lowest_workload(self):
+        Ticket.objects.create(
+            title="Busy",
+            description="Busy ticket",
+            created_by=self.owner,
+            department=self.department,
+            assigned_to=self.staff_a,
+        )
+        ticket = Ticket.objects.create(
+            title="Printer",
+            description="Offline",
+            created_by=self.owner,
+            department=self.department,
+        )
+        from .views import auto_assign_ticket
+
+        agent = auto_assign_ticket(ticket)
+        self.assertEqual(agent, self.staff_b)
+
+    def test_manual_reassignment_requires_reason(self):
+        ticket = Ticket.objects.create(
+            title="VPN",
+            description="Down",
+            created_by=self.owner,
+            department=self.department,
+            assigned_to=self.staff_a,
+        )
+        self.client.force_login(self.staff_b)
+        response = self.client.post(reverse("ticket_manage", args=[ticket.pk]), {
+            "status": Ticket.Status.OPEN,
+            "priority": Ticket.Priority.MEDIUM,
+            "department": self.department.pk,
+            "assigned_to": self.staff_b.pk,
+        })
+        self.assertEqual(response.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_to, self.staff_a)
+
+    def test_manual_reassignment_reason_is_recorded(self):
+        ticket = Ticket.objects.create(
+            title="VPN",
+            description="Down",
+            created_by=self.owner,
+            department=self.department,
+            assigned_to=self.staff_a,
+        )
+        self.client.force_login(self.staff_b)
+        self.client.post(reverse("ticket_manage", args=[ticket.pk]), {
+            "status": Ticket.Status.OPEN,
+            "priority": Ticket.Priority.MEDIUM,
+            "department": self.department.pk,
+            "assigned_to": self.staff_b.pk,
+            "reassignment_reason": "Agent-a is unavailable",
+        })
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_to, self.staff_b)
+        history = ticket.comments.filter(is_update=True)
+        self.assertTrue(history.filter(body__contains="Agent-a is unavailable").exists())
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")

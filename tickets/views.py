@@ -38,6 +38,26 @@ def log(ticket, user, text):
     ticket.comments.create(author=user, body=text, is_update=True)
 
 
+def auto_assign_ticket(ticket):
+    active_statuses = [S.OPEN, S.IN_PROGRESS]
+    if ticket.department_id:
+        agents = list(ticket.department.staff_members.filter(is_staff=True, is_active=True))
+    else:
+        agents = list(get_user_model().objects.filter(is_staff=True, is_active=True))
+    if not agents:
+        return None
+
+    workloads = {
+        agent.pk: Ticket.objects.filter(assigned_to=agent, status__in=active_statuses).count()
+        for agent in agents
+    }
+    agent = min(agents, key=lambda item: (workloads[item.pk], item.username.lower(), item.pk))
+    ticket.assigned_to = agent
+    ticket.save(update_fields=["assigned_to", "updated_at"])
+    log(ticket, agent, f"Automatically assigned to {agent.get_username()} based on department and lowest active workload.")
+    return agent
+
+
 @login_required
 def dashboard(request):
     qs = Ticket.objects.visible_to(request.user).select_related("created_by", "assigned_to")
@@ -163,6 +183,8 @@ def ticket_edit(request, pk=None):
     form = TicketForm(request.POST or None, request.FILES or None, instance=ticket)
     if form.is_valid():
         ticket = form.save()
+        if ticket.assigned_to_id is None:
+            auto_assign_ticket(ticket)
         uploaded_files = request.FILES.getlist("files")
         for uploaded in uploaded_files:
             Attachment.objects.create(
@@ -248,17 +270,32 @@ def ticket_manage(request, pk):
     old_status = ticket.status
     old_priority = ticket.priority
     old_assigned_to = ticket.assigned_to
+    old_department = ticket.department
     form = ManageForm(request.POST, instance=ticket)
     if form.is_valid():
         form.save()
+        reassignment_reason = form.cleaned_data.get("reassignment_reason", "").strip()
+        if (
+            ticket.department_id
+            and ticket.department_id != getattr(old_department, "pk", None)
+            and (
+                ticket.assigned_to_id is None
+                or not ticket.department.staff_members.filter(pk=ticket.assigned_to_id).exists()
+            )
+        ):
+            auto_assign_ticket(ticket)
         if ticket.status != old_status:
             log(ticket, request.user, f"Status changed from {dict(S.choices).get(old_status)} to {ticket.get_status_display()}")
         if ticket.priority != old_priority:
             log(ticket, request.user, f"Priority changed from {Ticket.Priority(old_priority).label} to {ticket.get_priority_display()}")
+        if ticket.department_id != getattr(old_department, "pk", None):
+            old_name = old_department.name if old_department else "none"
+            log(ticket, request.user, f"Department changed from {old_name} to {ticket.department.name if ticket.department else 'none'}")
         if ticket.assigned_to_id != getattr(old_assigned_to, "pk", None):
             old_name = old_assigned_to.get_username() if old_assigned_to else "nobody"
             new_name = ticket.assigned_to.get_username() if ticket.assigned_to else "nobody"
-            log(ticket, request.user, f"Assignment changed from {old_name} to {new_name}")
+            reason = f" Reason: {reassignment_reason}" if reassignment_reason else ""
+            log(ticket, request.user, f"Assignment changed from {old_name} to {new_name}.{reason}")
             if ticket.assigned_to:
                 send_notification_email(
                     request,
@@ -282,4 +319,21 @@ def ticket_toggle(request, pk):
     ticket.status = S.OPEN if ticket.status in (S.RESOLVED, S.CLOSED) else S.CLOSED
     ticket.save()
     log(ticket, request.user, f"Status changed from {old_status_label} to {ticket.get_status_display()}")
+    return redirect("ticket_detail", pk)
+
+
+@login_required
+@require_POST
+def ticket_auto_assign(request, pk):
+    if not request.user.is_staff:
+        raise PermissionDenied
+    ticket = get_ticket(request.user, pk)
+    if ticket.status in (S.RESOLVED, S.CLOSED):
+        messages.error(request, "Resolved or closed tickets cannot be reassigned.")
+        return redirect("ticket_detail", pk)
+    agent = auto_assign_ticket(ticket)
+    if agent:
+        messages.success(request, f"Automatically assigned to {agent.get_username()}.")
+    else:
+        messages.error(request, "No active support agents are available.")
     return redirect("ticket_detail", pk)
