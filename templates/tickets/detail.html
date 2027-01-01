@@ -7,14 +7,24 @@
   {{ ticket.get_priority_display }} priority. Raised by {{ ticket.created_by }} on {{ ticket.created_at|date:"j M Y, H:i" }}.</p>
 <div class="row g-4">
   <div class="col-lg-8">
-    <div class="panel mb-3">{{ ticket.description|linebreaks }}</div>
+    <div class="panel mb-3">
+      {{ ticket.description|linebreaks }}
+      {% if ticket.attachments.all %}
+        <div class="attachment-list mt-3">
+          <strong>Attachments</strong>
+          {% for attachment in ticket.attachments.all %}
+            <div><a href="{% url 'attachment_download' attachment.pk %}">{{ attachment.original_name }}</a> <small class="text-muted">{{ attachment.size|filesizeformat }}</small></div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
     {% for c in comments %}
       {% if c.is_update %}<p class="history">{{ c.author }}: {{ c.body }} ({{ c.created_at|date:"j M, H:i" }})</p>
-      {% elif c.is_internal %}<div class="panel internal-note mb-3"><div class="comment-head"><strong>{{ c.author }}</strong><span class="internal-badge">Internal note</span><small>{{ c.created_at|date:"j M, H:i" }}</small></div>{{ c.body|linebreaks }}</div>
-      {% else %}<div class="panel mb-3"><div class="comment-head"><strong>{{ c.author }}</strong><small>{{ c.created_at|date:"j M, H:i" }}</small></div>{{ c.body|linebreaks }}</div>{% endif %}
+      {% elif c.is_internal %}<div class="panel internal-note mb-3"><div class="comment-head"><strong>{{ c.author }}</strong><span class="internal-badge">Internal note</span><small>{{ c.created_at|date:"j M, H:i" }}</small></div>{{ c.body|linebreaks }}{% if c.attachments.all %}<div class="attachment-list mt-2">{% for attachment in c.attachments.all %}<div><a href="{% url 'attachment_download' attachment.pk %}">{{ attachment.original_name }}</a> <small class="text-muted">{{ attachment.size|filesizeformat }}</small></div>{% endfor %}</div>{% endif %}</div>
+      {% else %}<div class="panel mb-3"><div class="comment-head"><strong>{{ c.author }}</strong><small>{{ c.created_at|date:"j M, H:i" }}</small></div>{{ c.body|linebreaks }}{% if c.attachments.all %}<div class="attachment-list mt-2">{% for attachment in c.attachments.all %}<div><a href="{% url 'attachment_download' attachment.pk %}">{{ attachment.original_name }}</a> <small class="text-muted">{{ attachment.size|filesizeformat }}</small></div>{% endfor %}</div>{% endif %}</div>{% endif %}
     {% endfor %}
     {% if ticket.status != "closed" %}
-      <form method="post">{% csrf_token %}{% include "_fields.html" %}<button class="btn btn-primary">Post reply</button></form>
+      <form method="post" enctype="multipart/form-data">{% csrf_token %}{% include "_fields.html" %}<button class="btn btn-primary">Post reply</button></form>
     {% else %}<p>This ticket is closed. Reopen it to reply.</p>{% endif %}
   </div>
   <aside class="col-lg-4">

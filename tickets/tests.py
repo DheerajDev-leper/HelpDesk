@@ -2,10 +2,11 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.test import override_settings
 from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta
-from .models import Comment, Ticket
+from .models import Attachment, Comment, Ticket
 
 
 class AccessTests(TestCase):
@@ -115,6 +116,79 @@ class ActivityHistoryTests(TestCase):
         self.assertTrue(history.filter(body__contains="Status changed").exists())
         self.assertTrue(history.filter(body__contains="Assignment changed").exists())
         self.assertTrue(history.filter(author=self.staff).exists())
+
+
+class AttachmentTests(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user("staff", is_staff=True)
+        self.owner = User.objects.create_user("owner")
+        self.other = User.objects.create_user("other")
+        self.ticket = Ticket.objects.create(title="Printer", description="Offline", created_by=self.owner)
+
+    def test_customer_can_attach_file_to_reply(self):
+        upload = SimpleUploadedFile("screenshot.png", b"image-data", content_type="image/png")
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("ticket_detail", args=[self.ticket.pk]),
+            {"body": "See attached", "files": upload},
+        )
+        self.assertEqual(response.status_code, 302)
+        attachment = Attachment.objects.get()
+        self.assertEqual(attachment.original_name, "screenshot.png")
+        self.assertEqual(attachment.ticket, self.ticket)
+
+        download = self.client.get(reverse("attachment_download", args=[attachment.pk]))
+        self.assertEqual(download.status_code, 200)
+
+    def test_unsupported_file_is_rejected(self):
+        upload = SimpleUploadedFile("malware.exe", b"bad", content_type="application/octet-stream")
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("ticket_detail", args=[self.ticket.pk]),
+            {"body": "Bad attachment", "files": upload},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "unsupported file type")
+        self.assertFalse(Attachment.objects.exists())
+
+    def test_attachment_download_requires_ticket_access(self):
+        upload = SimpleUploadedFile("report.pdf", b"pdf-data", content_type="application/pdf")
+        attachment = Attachment.objects.create(
+            ticket=self.ticket,
+            uploaded_by=self.owner,
+            file=upload,
+            original_name="report.pdf",
+            content_type="application/pdf",
+            size=upload.size,
+        )
+        self.client.force_login(self.other)
+        self.assertEqual(
+            self.client.get(reverse("attachment_download", args=[attachment.pk])).status_code,
+            404,
+        )
+
+    def test_internal_comment_attachment_is_staff_only(self):
+        comment = Comment.objects.create(
+            ticket=self.ticket,
+            author=self.staff,
+            body="Private",
+            is_internal=True,
+        )
+        upload = SimpleUploadedFile("internal.txt", b"private", content_type="text/plain")
+        attachment = Attachment.objects.create(
+            ticket=self.ticket,
+            comment=comment,
+            uploaded_by=self.staff,
+            file=upload,
+            original_name="internal.txt",
+            content_type="text/plain",
+            size=upload.size,
+        )
+        self.client.force_login(self.owner)
+        self.assertEqual(
+            self.client.get(reverse("attachment_download", args=[attachment.pk])).status_code,
+            403,
+        )
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")

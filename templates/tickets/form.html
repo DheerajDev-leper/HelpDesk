@@ -2,6 +2,6 @@
 {% block content %}
 <div class="panel">
   <h1>{% if editing %}Edit ticket{% else %}New ticket{% endif %}</h1>
-  <form method="post">{% csrf_token %}{% include "_fields.html" %}<button class="btn btn-primary">Save ticket</button></form>
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}{% include "_fields.html" %}<button class="btn btn-primary">Save ticket</button></form>
 </div>
 {% endblock %}

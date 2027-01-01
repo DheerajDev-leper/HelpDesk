@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.http import FileResponse, Http404
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -9,7 +10,7 @@ from datetime import timedelta
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from .forms import CommentForm, ManageForm, StaffCommentForm, TicketForm
-from .models import Ticket
+from .models import Attachment, Ticket
 from .notifications import send_notification_email
 
 S = Ticket.Status
@@ -159,9 +160,19 @@ def ticket_edit(request, pk=None):
     if pk and not request.user.is_staff and ticket.status != S.OPEN:
         raise PermissionDenied
 
-    form = TicketForm(request.POST or None, instance=ticket)
+    form = TicketForm(request.POST or None, request.FILES or None, instance=ticket)
     if form.is_valid():
         ticket = form.save()
+        uploaded_files = request.FILES.getlist("files")
+        for uploaded in uploaded_files:
+            Attachment.objects.create(
+                ticket=ticket,
+                uploaded_by=request.user,
+                file=uploaded,
+                original_name=uploaded.name,
+                content_type=getattr(uploaded, "content_type", ""),
+                size=uploaded.size,
+            )
         if pk and form.changed_data:
             log(ticket, request.user, "Edited " + ", ".join(form.changed_data))
         messages.success(request, "Ticket saved.")
@@ -172,13 +183,23 @@ def ticket_edit(request, pk=None):
 def ticket_detail(request, pk):
     ticket = get_ticket(request.user, pk)
     form_class = StaffCommentForm if request.user.is_staff else CommentForm
-    form = form_class(request.POST or None)
+    form = form_class(request.POST or None, request.FILES or None)
     if request.method == "POST":
         if ticket.status == S.CLOSED:
             raise PermissionDenied
         if form.is_valid():
             form.instance.ticket, form.instance.author = ticket, request.user
             comment = form.save()
+            for uploaded in request.FILES.getlist("files"):
+                Attachment.objects.create(
+                    comment=comment,
+                    ticket=ticket,
+                    uploaded_by=request.user,
+                    file=uploaded,
+                    original_name=uploaded.name,
+                    content_type=getattr(uploaded, "content_type", ""),
+                    size=uploaded.size,
+                )
             ticket.save(update_fields=["updated_at"])
             if request.user.is_staff and not comment.is_internal and not ticket.created_by.is_staff:
                 send_notification_email(
@@ -189,7 +210,7 @@ def ticket_detail(request, pk):
                     f"{request.user.get_username()} replied to your ticket:\n\n{comment.body}",
                 )
             return redirect("ticket_detail", pk)
-    comments = ticket.comments.select_related("author")
+    comments = ticket.comments.select_related("author").prefetch_related("attachments")
     if not request.user.is_staff:
         comments = comments.filter(is_internal=False)
     return render(request, "tickets/detail.html", {
@@ -197,6 +218,26 @@ def ticket_detail(request, pk):
         "comments": comments,
         "manage": ManageForm(instance=ticket) if request.user.is_staff else None,
     })
+
+
+@login_required
+def attachment_download(request, pk):
+    attachment = get_object_or_404(Attachment.objects.select_related("ticket", "comment"), pk=pk)
+    ticket = attachment.ticket or getattr(attachment.comment, "ticket", None)
+    if ticket is None:
+        raise Http404
+    get_ticket(request.user, ticket.pk)
+    if attachment.comment and attachment.comment.is_internal and not request.user.is_staff:
+        raise PermissionDenied
+    if not attachment.file:
+        raise Http404
+    return FileResponse(
+        attachment.file.open("rb"),
+        as_attachment=True,
+        filename=attachment.original_name,
+        content_type=attachment.content_type or "application/octet-stream",
+    )
+
 
 @login_required
 @require_POST

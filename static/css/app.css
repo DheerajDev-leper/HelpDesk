@@ -151,6 +151,8 @@ h2{font-size:1.05rem;font-weight:650}
 .comment-head{display:flex;align-items:center;gap:.5rem;margin-bottom:.55rem}
 .comment-head small{color:var(--muted)}
 .description{white-space:normal}
+.attachment-list{border-top:1px solid #eaebe5;padding-top:.65rem;font-size:.88rem}
+.attachment-list strong{display:block;margin-bottom:.25rem}
 
 .form-filter{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.75rem}
 .pagination-note{color:var(--muted);font-size:.85rem}

@@ -10,4 +10,5 @@ urlpatterns = [
     path("tickets/<int:pk>/edit/", views.ticket_edit, name="ticket_edit"),
     path("tickets/<int:pk>/manage/", views.ticket_manage, name="ticket_manage"),
     path("tickets/<int:pk>/toggle/", views.ticket_toggle, name="ticket_toggle"),
+    path("attachments/<int:pk>/download/", views.attachment_download, name="attachment_download"),
 ]
